@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>佐藤商会 - Night is Your Stage.</title>
+    <!-- Tailwind CSS CDNの読み込み -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Font Inter for modern look -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap" rel="stylesheet">
+    <style>
+        /* カスタムカラーとフォントの設定 */
+        :root {
+            --color-primary: #1a1a2e; /* Deep Midnight Blue */
+            --color-accent: #e94560;  /* Vivid Crimson */
+            --color-text-light: #e6e6e6; /* Soft Platinum Silver */
+        }
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--color-primary);
+            color: var(--color-text-light);
+            scroll-behavior: smooth;
+        }
+        .header-nav a:hover, .menu-item:hover, .faq-item:hover {
+            color: var(--color-accent);
+            text-shadow: 0 0 5px rgba(233, 69, 96, 0.5);
+            transition: all 0.3s ease-in-out;
+        }
+        .section-title {
+            position: relative;
+            padding-bottom: 0.5rem;
+            margin-bottom: 2rem;
+        }
+        .section-title::after {
+            content: '';
+            position: absolute;
+            bottom: 0;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 80px;
+            height: 3px;
+            background-color: var(--color-accent);
+            border-radius: 9999px;
+        }
+        /* ローディングスピナーのスタイル */
+        .spinner {
+            border: 4px solid rgba(230, 230, 230, 0.2);
+            border-top: 4px solid var(--color-accent);
+            border-radius: 50%;
+            width: 50px;
+            height: 50px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+    <script>
+        // グローバル変数
+        const apiKey = "";
+        const API_URL = `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key=${apiKey}`;
+
+        // 画像生成タスクのリスト（逐次処理用）
+        const imageTasks = [
+            { id: 'hero-image', prompt: "A stunning, minimalist, and luxurious dark blue and silver background, reminiscent of a quiet, starry night with a subtle, elegant ring of light, high resolution, abstract." },
+            { id: 'concept-image', prompt: "A modern, chic cabaret club lounge interior, dominated by deep midnight blue and soft platinum silver lighting, comfortable low seating, sophisticated and mysterious, high-end photography." },
+            { id: 'menu-image-1', prompt: "High-angle shot of a chilled champagne bottle of Moët & Chandon with a soft spotlight on a sleek, dark nightclub table, surrounded by subtle silver and crimson accents, elegant, photorealistic." },
+            { id: 'menu-image-2', prompt: "An opulent, dark VIP room with plush deep blue velvet seating, a crystal chandelier, and a low table holding expensive liquor bottles, soft, warm, luxurious lighting, cinematic." },
+            { id: 'menu-image-3', prompt: "Close-up of three different, vibrantly colored cocktails with elegant garnishes (cherry, lime twist, edible flower) on a mirrored bar counter, against a blurred background of a dimly lit, chic bar, high detail." },
+            { id: 'gallery-image-1', prompt: "A sleek bar area in a high-end club, featuring a polished dark counter and subtle neon blue accents, professional interior design photography." },
+            { id: 'gallery-image-2', prompt: "Seven elegant Japanese women dressed in sophisticated long crimson and black evening gowns, posing gracefully together in a high-end, dimly lit club setting, soft focus, professional photography. Names on the banner: mei, haruka, nagisa, saki, sakino, humi, natumi." },
+            { id: 'gallery-image-3', prompt: "A luxurious nightclub entrance with a vivid crimson velvet rope and carpet, dark polished wood, and warm, inviting spotlights, professional architecture photography." }
+        ];
+
+        /**
+         * Exponential backoffを使用したAPI呼び出しラッパー
+         * @param {object} payload - APIリクエストのペイロード
+         * @param {number} maxRetries - 最大リトライ回数
+         * @returns {Promise<object>} APIレスポンス
+         */
+        async function fetchWithBackoff(payload, maxRetries = 5) {
+            for (let i = 0; i < maxRetries; i++) {
+                try {
+                    const response = await fetch(API_URL, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    if (!response.ok) {
+                        if (response.status === 429 && i < maxRetries - 1) {
+                            const delay = Math.pow(2, i) * 1000 + Math.random() * 1000;
+                            await new Promise(resolve => setTimeout(resolve, delay));
+                            continue; // 次のリトライへ
+                        }
+                        throw new Error(`API response error: ${response.statusText}`);
+                    }
+
+                    return await response.json();
+
+                } catch (error) {
+                    console.error("Fetch attempt failed:", error);
+                    if (i === maxRetries - 1) throw error; // 最終リトライで失敗
+                    const delay = Math.pow(2, i) * 1000 + Math.random() * 1000;
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                }
+            }
+        }
+
+        /**
+         * 画像生成APIを呼び出し、base64データを返す
+         * @param {string} prompt - 画像生成プロンプト
+         * @returns {Promise<string|null>} base64エンコードされた画像データ
+         */
+        async function generateImage(prompt) {
+            console.log(`Generating image for prompt: "${prompt.substring(0, 50)}..."`);
+            const payload = {
+                instances: [{ prompt: prompt }],
+                parameters: { "sampleCount": 1 }
+            };
+
+            try {
+                const result = await fetchWithBackoff(payload);
+                
+                if (result.predictions && result.predictions.length > 0 && result.predictions[0].bytesBase64Encoded) {
+                    return result.predictions[0].bytesBase64Encoded;
+                }
+                console.error("Image generation failed: No base64 data found in response.");
+                return null;
+            } catch (error) {
+                console.error("Error generating image:", error);
+                return null;
+            }
+        }
+
+        /**
+         * 画像を生成し、対応するHTML要素に表示する
+         * @param {string} elementId - 画像を表示する要素のID
+         * @param {string} prompt - 画像生成プロンプト
+         */
+        async function displayImage(elementId, prompt) {
+            const container = document.getElementById(elementId);
+            if (!container) return;
+
+            // 1. ローディングスピナーを表示
+            const loaderHtml = `<div class="spinner mx-auto my-auto"></div>`;
+            container.innerHTML = loaderHtml;
+            container.classList.add('flex', 'justify-center', 'items-center');
+
+            const base64Data = await generateImage(prompt);
+            
+            // 2. ローディングスピナーを非表示にし、画像を挿入
+            container.classList.remove('flex', 'justify-center', 'items-center');
+            
+            if (base64Data) {
+                const imageUrl = `data:image/png;base64,${base64Data}`;
+                // hero-imageは背景、その他はimgタグとして扱う
+                if (elementId === 'hero-image') {
+                    container.style.backgroundImage = `url(${imageUrl})`;
+                    container.style.backgroundSize = 'cover';
+                    container.style.backgroundPosition = 'center';
+                    container.innerHTML = ''; // スピナーをクリア
+                } else {
+                    container.innerHTML = `<img src="${imageUrl}" alt="${prompt}" class="w-full h-full object-cover rounded-xl shadow-2xl transition duration-500 ease-in-out transform hover:scale-[1.02]">`;
+                }
+            } else {
+                // 画像生成失敗時の代替表示
+                container.innerHTML = `
+                    <div class="p-4 text-center bg-gray-700 rounded-lg text-sm text-gray-400">
+                        画像生成に失敗しました。<br>プロンプト: ${prompt.substring(0, 50)}...
+                    </div>
+                `;
+            }
+        }
+
+        /**
+         * 画像生成タスクを順番に実行する
+         */
+        async function generateImageSequentially() {
+            for (const task of imageTasks) {
+                await displayImage(task.id, task.prompt);
+            }
+        }
+
+        // ページロード完了後に画像生成を開始
+        window.onload = generateImageSequentially;
+
+        // ナビゲーションスクロール
+        function scrollToSection(id) {
+            const element = document.getElementById(id);
+            element.scrollIntoView({ behavior: 'smooth' });
+        }
+    </script>
+</head>
+
+<body class="antialiased min-h-screen">
+    <!-- Tailwind CSS設定 (カスタムカラー定義のため空) -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'midnight': 'var(--color-primary)',
+                        'crimson': 'var(--color-accent)',
+                        'platinum': 'var(--color-text-light)',
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+
+    <!-- ヘッダー -->
+    <header class="sticky top-0 z-50 bg-midnight bg-opacity-95 shadow-lg backdrop-blur-sm">
+        <div class="container mx-auto px-4 sm:px-6 lg:px-8 py-4 flex justify-between items-center">
+            <a href="#" class="text-3xl font-extrabold text-crimson tracking-widest">
+                佐藤商会
+            </a>
+            <!-- ナビゲーション (PC) -->
+            <nav class="hidden md:flex space-x-8 text-platinum font-medium header-nav">
+                <a href="#concept" class="hover:text-crimson transition duration-300">コンセプト</a>
+                <a href="#menu" class="hover:text-crimson transition duration-300">メニュー</a>
+                <a href="#gallery" class="hover:text-crimson transition duration-300">ギャラリー</a>
+                <a href="#qa" class="hover:text-crimson transition duration-300">Q & A</a>
+                <a href="#access" class="hover:text-crimson transition duration-300">アクセス</a>
+            </nav>
+            <!-- モバイルメニューボタン -->
+            <button class="md:hidden text-platinum" onclick="document.getElementById('mobile-menu').classList.toggle('hidden')">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16m-7 6h7"></path></svg>
+            </button>
+        </div>
+        <!-- モバイルメニュー -->
+        <nav id="mobile-menu" class="hidden md:hidden bg-midnight border-t border-gray-700">
+            <a href="#concept" onclick="scrollToSection('concept'); document.getElementById('mobile-menu').classList.add('hidden');" class="block px-4 py-2 text-platinum hover:bg-gray-800">コンセプト</a>
+            <a href="#menu" onclick="scrollToSection('menu'); document.getElementById('mobile-menu').classList.add('hidden');" class="block px-4 py-2 text-platinum hover:bg-gray-800">メニュー</a>
+            <a href="#gallery" onclick="scrollToSection('gallery'); document.getElementById('mobile-menu').classList.add('hidden');" class="block px-4 py-2 text-platinum hover:bg-gray-800">ギャラリー</a>
+            <a href="#qa" onclick="scrollToSection('qa'); document.getElementById('mobile-menu').classList.add('hidden');" class="block px-4 py-2 text-platinum hover:bg-gray-800">Q & A</a>
+            <a href="#access" onclick="scrollToSection('access'); document.getElementById('mobile-menu').classList.add('hidden');" class="block px-4 py-2 text-platinum hover:bg-gray-800">アクセス</a>
+        </nav>
+    </header>
+
+    <main>
+        <!-- ヒーローセクション -->
+        <section id="hero" class="h-[70vh] md:h-[85vh] relative flex items-center justify-center text-center p-4" aria-label="ヒーローセクション">
+            <!-- 画像コンテナ (背景画像として設定される) -->
+            <div id="hero-image" class="absolute inset-0 bg-gray-800 bg-opacity-70 transition duration-500 ease-in-out">
+                <div class="spinner mx-auto my-auto"></div>
+            </div>
+            
+            <div class="relative z-10 p-8 bg-black bg-opacity-50 rounded-2xl max-w-4xl border-2 border-crimson shadow-2xl">
+                <h1 class="text-4xl sm:text-6xl lg:text-7xl font-extrabold leading-tight tracking-tight text-platinum">
+                    夜が、<span class="text-crimson">あなただけの</span>特別な舞台になる。
+                </h1>
+                <p class="mt-4 text-xl sm:text-2xl font-light text-platinum/90 italic">
+                    ― The Night is Your Stage.
+                </p>
+                <a href="#concept" class="mt-8 inline-block px-8 py-3 text-lg font-bold bg-crimson text-white rounded-full transition duration-300 transform hover:bg-opacity-90 hover:scale-[1.05] shadow-lg">
+                    SATURN'S RING を体験
+                </a>
+            </div>
+        </section>
+
+        <!-- コンセプトセクション -->
+        <section id="concept" class="py-16 md:py-24 bg-midnight">
+            <div class="container mx-auto px-4 sm:px-6 lg:px-8">
+                <h2 class="section-title text-4xl font-bold text-center text-platinum mb-12">コンセプト</h2>
+                <div class="flex flex-col md:flex-row gap-12 items-center">
+                    <!-- 画像コンテナ -->
+                    <div id="concept-image" class="w-full md:w-1/2 h-80 bg-gray-800 rounded-xl overflow-hidden shadow-2xl min-h-60">
+                        <div class="spinner mx-auto my-auto"></div>
+                    </div>
+                    <!-- テキスト -->
+                    <div class="w-full md:w-1/2">
+                        <h3 class="text-3xl font-semibold text-crimson mb-4">Saturn's Ring（土星の環）</h3>
+                        <p class="text-platinum leading-relaxed text-lg">
+                            佐藤商会が贈る、最高級の「現代の社交場」――それが**Saturn's Ring**です。
+                            静謐な夜空に浮かぶ土星の環のように、優雅で洗練された空間は、日常の喧騒を忘れさせる非日常的な体験をお約束します。
+                            mei、haruka、nagisa、saki、sakino、humi、natumiといった煌めくキャストたちが、お客様一人ひとりに合わせた最高級のもてなしを提供し、あなたの夜を特別な舞台へと昇華させます。
+                            最高級のドリンクと、極上の会話に酔いしれる、大人のための隠れ家です。
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- メニューセクション -->
+        <section id="menu" class="py-16 md:py-24 bg-gray-900">
+            <div class="container mx-auto px-4 sm:px-6 lg:px-8">
+                <h2 class="section-title text-4xl font-bold text-center text-platinum mb-12">特選メニュー</h2>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-10">
+                    <!-- メニューアイテム 1: シャンパン -->
+                    <div class="menu-item bg-midnight rounded-xl p-6 shadow-2xl border border-gray-700 transform hover:scale-[1.02] transition duration-300">
+                        <div id="menu-image-1" class="h-56 bg-gray-800 rounded-xl mb-4 overflow-hidden min-h-40">
+                            <div class="spinner mx-auto my-auto"></div>
+                        </div>
+                        <h3 class="text-2xl font-bold text-crimson mb-2">サターン・リング・モエ</h3>
+                        <p class="text-platinum/80 text-sm italic mb-3">Saturn Ring Moët</p>
+                        <p class="text-platinum">シャンパンの王道。その名の通り、特別な夜の始まりにふさわしい、きらめく一夜を演出する定番の一本です。</p>
+                    </div>
+                    <!-- メニューアイテム 2: VIPパッケージ -->
+                    <div class="menu-item bg-midnight rounded-xl p-6 shadow-2xl border border-gray-700 transform hover:scale-[1.02] transition duration-300">
+                        <div id="menu-image-2" class="h-56 bg-gray-800 rounded-xl mb-4 overflow-hidden min-h-40">
+                            <div class="spinner mx-auto my-auto"></div>
+                        </div>
+                        <h3 class="text-2xl font-bold text-crimson mb-2">プレミアムVIPパッケージ「暁光」</h3>
+                        <p class="text-platinum/80 text-sm italic mb-3">Premium VIP Package "Gyoko"</p>
+                        <p class="text-platinum">完全個室確約、フリードリンク、指名キャストとの長時間会話保証。特別な接待や記念日に最適な、贅沢を極めたプランです。</p>
+                    </div>
+                    <!-- メニューアイテム 3: カクテル -->
+                    <div class="menu-item bg-midnight rounded-xl p-6 shadow-2xl border border-gray-700 transform hover:scale-[1.02] transition duration-300">
+                        <div id="menu-image-3" class="h-56 bg-gray-800 rounded-xl mb-4 overflow-hidden min-h-40">
+                            <div class="spinner mx-auto my-auto"></div>
+                        </div>
+                        <h3 class="text-2xl font-bold text-crimson mb-2">キャストオリジナルカクテル</h3>
+                        <p class="text-platinum/80 text-sm italic mb-3">Cast Original Cocktails</p>
+                        <p class="text-platinum">mei, haruka, nagisaら7名のキャストが考案した、個性を表現する特別なカクテル。その日の気分でお気に入りを選べます。</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ギャラリーセクション -->
+        <section id="gallery" class="py-16 md:py-24 bg-midnight">
+            <div class="container mx-auto px-4 sm:px-6 lg:px-8">
+                <h2 class="section-title text-4xl font-bold text-center text-platinum mb-12">ギャラリー</h2>
+                <p class="text-center text-platinum/90 mb-10">洗練された空間と、煌めくキャストたちが織りなす「Saturn's Ring」の雰囲気をご覧ください。</p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8">
+                    <!-- ギャラリーアイテム 1: 内装 -->
+                    <div class="gallery-item bg-gray-800 rounded-xl shadow-2xl overflow-hidden aspect-video">
+                        <div id="gallery-image-1" class="w-full h-full bg-gray-800 min-h-40">
+                            <div class="spinner mx-auto my-auto"></div>
+                        </div>
+                    </div>
+                    <!-- ギャラリーアイテム 2: キャスト -->
+                    <div class="gallery-item bg-gray-800 rounded-xl shadow-2xl overflow-hidden aspect-video">
+                        <div id="gallery-image-2" class="w-full h-full bg-gray-800 min-h-40">
+                            <div class="spinner mx-auto my-auto"></div>
+                        </div>
+                    </div>
+                    <!-- ギャラリーアイテム 3: エントランス -->
+                    <div class="gallery-item bg-gray-800 rounded-xl shadow-2xl overflow-hidden aspect-video">
+                        <div id="gallery-image-3" class="w-full h-full bg-gray-800 min-h-40">
+                            <div class="spinner mx-auto my-auto"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Q&Aセクション -->
+        <section id="qa" class="py-16 md:py-24 bg-gray-900">
+            <div class="container mx-auto px-4 sm:px-6 lg:px-8 max-w-4xl">
+                <h2 class="section-title text-4xl font-bold text-center text-platinum mb-12">よくあるご質問 (Q & A)</h2>
+                
+                <div class="space-y-6">
+                    <!-- Q&A 1 -->
+                    <div class="faq-item p-6 bg-midnight rounded-xl shadow-lg border border-gray-700">
+                        <h3 class="text-xl font-semibold text-crimson mb-2">Q: 予約は必要ですか？</h3>
+                        <p class="text-platinum leading-relaxed">A: 週末や祝前日など混雑が予想される日は、スムーズなご案内のため、事前の電話またはウェブ予約をお勧めしております。平日は空席があればご予約なしでもご利用いただけます。</p>
+                    </div>
+                    <!-- Q&A 2 -->
+                    <div class="faq-item p-6 bg-midnight rounded-xl shadow-lg border border-gray-700">
+                        <h3 class="text-xl font-semibold text-crimson mb-2">Q: ドレスコードはありますか？</h3>
+                        <p class="text-platinum leading-relaxed">A: 厳格なドレスコードは設けておりませんが、当店のコンセプトに合わせ、カジュアルすぎる服装（Tシャツ、短パン、サンダル等）でのご来店はご遠慮いただいております。ジャケット着用など、スマートカジュアルな装いでお越しください。</p>
+                    </div>
+                    <!-- Q&A 3 -->
+                    <div class="faq-item p-6 bg-midnight rounded-xl shadow-lg border border-gray-700">
+                        <h3 class="text-xl font-semibold text-crimson mb-2">Q: 料金体系を教えてください。</h3>
+                        <p class="text-platinum leading-relaxed">A: 基本料金は席料とサービス料で構成されており、別途、ご指名料やドリンク代が発生いたします。詳しい料金体系につきましては、ご来店時にスタッフより丁寧にご説明させていただきますのでご安心ください。</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 店舗情報セクション -->
+        <section id="access" class="py-16 md:py-24 bg-midnight">
+            <div class="container mx-auto px-4 sm:px-6 lg:px-8">
+                <h2 class="section-title text-4xl font-bold text-center text-platinum mb-12">店舗情報 & アクセス</h2>
+                <div class="flex flex-col lg:flex-row gap-12">
+                    <!-- 店舗情報 -->
+                    <div class="lg:w-1/2 p-6 bg-gray-900 rounded-xl shadow-2xl border border-gray-700">
+                        <h3 class="text-3xl font-bold text-crimson mb-6">佐藤商会 (SATURN'S RING)</h3>
+                        <dl class="space-y-4 text-lg">
+                            <div>
+                                <dt class="font-semibold text-platinum/90">住所</dt>
+                                <dd class="text-platinum">東京都港区六本木4-11-1 六本木ヒルズけやき坂通り B1F</dd>
+                            </div>
+                            <div>
+                                <dt class="font-semibold text-platinum/90">営業時間</dt>
+                                <dd class="text-platinum">20:00 - 翌3:00 (ラストオーダー 翌2:30)</dd>
+                            </div>
+                            <div>
+                                <dt class="font-semibold text-platinum/90">定休日</dt>
+                                <dd class="text-platinum">日曜日・祝日</dd>
+                            </div>
+                            <div>
+                                <dt class="font-semibold text-platinum/90">電話番号</dt>
+                                <dd class="text-platinum">
+                                    <a href="tel:0355554444" class="text-crimson hover:underline">03-5555-4444</a>
+                                </dd>
+                            </div>
+                        </dl>
+                        <p class="mt-6 text-sm text-platinum/70">
+                            ご不明な点はお気軽にお電話ください。経験豊富なスタッフが丁寧に対応させていただきます。
+                        </p>
+                    </div>
+
+                    <!-- 地図 (プレースホルダー) -->
+                    <div class="lg:w-1/2 rounded-xl overflow-hidden shadow-2xl h-80 lg:h-auto border border-gray-700">
+                        <iframe 
+                            src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3241.673891789439!2d139.7313888761278!3d35.66014467258411!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x60188b64e622b793%3A0xf6a6552a92a11b6!2z5Z-O5L2Q5ZyS77yI5qiq5bS777yJ!5e0!3m2!1sja!2sjp!4v1678893600000!5m2!1sja!2sjp" 
+                            width="100%" 
+                            height="100%" 
+                            style="border:0;" 
+                            allowfullscreen="" 
+                            loading="lazy" 
+                            referrerpolicy="no-referrer-when-downgrade"
+                            title="Google Map Location">
+                        </iframe>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- フッター -->
+    <footer class="bg-gray-900 py-8 border-t border-gray-800">
+        <div class="container mx-auto px-4 text-center text-sm text-platinum/70">
+            <p>&copy; 2025 佐藤商会 (SATURN'S RING) All Rights Reserved.</p>
+        </div>
+    </footer>
+</body>
+</html>
